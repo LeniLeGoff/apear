@@ -58,6 +58,7 @@ protected:
     ///setting of the environment
     settings::ParametersMapPtr _parameters;
     misc::RandNum::Ptr _rand_num;
+    bool _initialized = false;
 
 };
 
