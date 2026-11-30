@@ -64,7 +64,7 @@ void ControllerArchive::from_file(const std::string& ctrl_arch_file){
 
     std::string elt;
     std::string wheel_str,joint_str,sensor_str;
-    int w,j,s;
+    int w=0,j=0,s=0;
     int nbr_weights,nbr_biases;
     int state = 0;
     double fitness;

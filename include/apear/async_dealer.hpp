@@ -42,7 +42,8 @@ public:
             _simulators.push_back(sim_t(_parameters, _rand_num, headless));
         }
         _ind_vec.resize(nbr_sim);
-
+        _start_times.resize(nbr_sim);
+        _end_times.resize(nbr_sim);
         return true;
     }
     void run(){
@@ -155,8 +156,19 @@ public:
         }
 
         _ea->update();
-        if(!_ea->evaluated().empty())
+
+        if(!_ea->evaluated().empty()){
+            auto start = std::chrono::steady_clock::now();
             save_logs();
+            auto end = std::chrono::steady_clock::now();
+            auto elapsed = std::chrono::duration<double,std::milli>(end-start);
+            std::cout << "Logging  time " << elapsed.count() << " ms" << std::endl;
+            std::ofstream ofs("/home/leni/logging_time.csv",std::ios::out | std::ios::app);
+            if(!ofs)
+                std::cerr << "Unable to open logging_time.csv" << std::endl;
+            ofs << elapsed.count() << std::endl;
+            ofs.close();
+        }
         _ea->evaluated().clear();
         _ea->next_population_generation();
         if(_ea->is_finish()){
@@ -227,7 +239,8 @@ private:
     std::vector<IndPtr> _evaluated;
     std::vector<IndPtr> _eval_queue;
 
-
+    std::vector<hr_clock::time_point> _start_times;
+    std::vector<hr_clock::time_point> _end_times;
     hr_clock::time_point _reference_time;
     hr_clock::time_point _start_eval_time;
     hr_clock::time_point _end_eval_time;
