@@ -164,7 +164,7 @@ public:
 
         {//thread safe access to _evaluated vector
             bool no_ind_in_eval = true;
-            for(const auto ind: _ind_vec)
+            for(const auto &ind: _ind_vec)
                 no_ind_in_eval = (ind == nullptr) && no_ind_in_eval;
             assert((!_eval_queue.empty() || !_evaluated.empty() || !no_ind_in_eval) && !_ea->is_finish());
             std::lock_guard<std::mutex> lock(_mutex);
