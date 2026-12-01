@@ -50,16 +50,7 @@ public:
                 this->_eval_queue.push_back(new_ind);
             }else{
                 _nbr_eval++;
-                std::ofstream ofs("/home/leni/add_solution_time.csv",std::ios::out | std::ios::app);
-                if(!ofs)
-                    std::cerr << "Unable to open add_solution_time.csv" << std::endl;
-                auto start = std::chrono::steady_clock::now();
                 archive_updated = _parent_pool.add_solution(ind) || archive_updated;
-                auto end = std::chrono::steady_clock::now();
-                auto elapsed = std::chrono::duration<double,std::milli>(end-start);
-                std::cout << "Adding solution time " << elapsed.count() << " ms" << std::endl;
-                ofs << _parent_pool.size() << "," << elapsed.count() << std::endl;
-                ofs.close();
             }
         }
         this->_post_eval_op();
@@ -96,7 +87,6 @@ private:
             return;
         if(this->_eval_queue.size() >= static_cast<size_t>(pop_size))
             return;
-        auto start = std::chrono::steady_clock::now();
         std::vector<IndPtr> parents(pop_size-this->_eval_queue.size());
         _parent_pool.select_solutions(pop_size-this->_eval_queue.size(),this->_rand_num,parents);
         for(IndPtr &parent: parents){
@@ -114,15 +104,6 @@ private:
             this->_eval_queue.push_back(ind);
             //-
         }
-
-        auto end = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration<double,std::milli>(end-start);
-        std::cout << "Reproduction time " << elapsed.count() << " ms" << std::endl;
-        std::ofstream ofs("/home/leni/reproduction_time.csv",std::ios::out | std::ios::app);
-        if(!ofs)
-            std::cerr << "Unable to open reproduction_time.csv" << std::endl;
-        ofs << parents.size() << "," << elapsed.count() << std::endl;
-        ofs.close();
     }
 };
 

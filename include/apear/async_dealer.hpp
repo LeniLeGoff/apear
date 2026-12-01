@@ -43,8 +43,10 @@ public:
             _simulators.push_back(sim_t(_parameters, _rand_num, headless));
         }
         _ind_vec.resize(nbr_sim);
-        _start_times.resize(nbr_sim);
-        sim_times.resize(nbr_sim);
+        if(settings::getParameter<settings::Boolean>(_parameters,"#logTime").value){
+            _start_times.resize(nbr_sim);
+            _eval_times.resize(nbr_sim);
+        }
         return true;
     }
     void run(){
@@ -86,18 +88,9 @@ public:
             std::lock_guard<std::mutex> lock(_mutex);
             _eval_queue = _ea->eval_queue();
         }
-        if(!_eval_queue.empty()){
-            auto start = std::chrono::steady_clock::now();
+        if(!_eval_queue.empty())
             individuals_distribution();
-            std::ofstream ofs("/home/leni/ind_distri_time.csv",std::ios::out | std::ios::app);
-            if(!ofs)
-                std::cerr << "Unable to open ind_distri_time.csv" << std::endl;
-            auto end = std::chrono::steady_clock::now();
-            auto elapsed = std::chrono::duration<double,std::milli>(end-start);
-            std::cout << "ind distri time " << elapsed.count() << " ms" << std::endl;
-            ofs << elapsed.count() << std::endl;
-            ofs.close();
-        }
+
         {//thread safe access to _eval_queue vector
             std::lock_guard<std::mutex> lock(_mutex);
             _ea->eval_queue() = _eval_queue;
@@ -106,12 +99,12 @@ public:
         tbb::global_control global(tbb::global_control::max_allowed_parallelism, _simulators.size()+1);
         arena.initialize(_simulators.size());
         //Update simulators
-        // arena.execute([&]{
-        // tbb::parallel_for(tbb::blocked_range<size_t>(0,_simulators.size()),
-        //                   [&](tbb::blocked_range<size_t> r){
-        //                       for(size_t sim_idx = r.begin(); sim_idx != r.end(); ++sim_idx)
-        //                       {
-        for(size_t sim_idx = 0; sim_idx < _simulators.size(); sim_idx++){
+        arena.execute([&]{
+        tbb::parallel_for(tbb::blocked_range<size_t>(0,_simulators.size()),
+                          [&](tbb::blocked_range<size_t> r){
+                              for(size_t sim_idx = r.begin(); sim_idx != r.end(); ++sim_idx)
+                              {
+        // for(size_t sim_idx = 0; sim_idx < _simulators.size(); sim_idx++){
             if(_ind_vec[sim_idx] == nullptr)
                 continue;
             sim_t &sim = _simulators[sim_idx];
@@ -122,20 +115,18 @@ public:
                     std::cout << "simulation " << sim_idx <<  " initializing" << std::endl;
 
                 env->init(sim);
-                _start_times[sim_idx] = std::chrono::steady_clock::now();
-                sim_times[sim_idx] = sim.time();
+                if(settings::getParameter<settings::Boolean>(_parameters,"#logTime").value)
+                    _start_times[sim_idx] = std::chrono::steady_clock::now();
                 if(!sim.init(ind))
                     sim.stop();
             }
             if(sim.state() == sim_state_t::INITIALIZED){
                 if(!sim.update_robot(ind) || //if update robot return false it means no controller.
                     !env->update(sim.time(),sim)){// or if env update return false it corresponds to an early stopping condition.
-                    sim_times[sim_idx] = sim.time();
                     sim.stop();
                 }else{
                     register_data(ind,sim);
                     // sleep(settings::getParameter<settings::Double>(_parameters,"#simTimeStep").value);
-                    sim_times[sim_idx] = sim.time();
                     if(sim.step()){
                         // if(verbose)
                         // std::cout << "simulation " << sim_idx <<  " running" << std::endl;
@@ -156,43 +147,50 @@ public:
                 assert(ind != nullptr);
                 std::lock_guard<std::mutex> lock(_mutex);
                 _evaluated.push_back(std::move(ind));
-                std::ofstream ofs("/home/leni/sim_time.csv",std::ios::out | std::ios::app);
-                if(!ofs)
-                    std::cerr << "Unable to open add_solution_time.csv" << std::endl;
-                auto end = std::chrono::steady_clock::now();
-                auto elapsed = std::chrono::duration<double,std::milli>(end-_start_times[sim_idx]);
-                std::cout << "Simulation time for sim " << sim_idx << " : " << elapsed.count() << " ms" << std::endl;
-                ofs << sim_idx << "," << elapsed.count() << "," << sim_times[sim_idx] << std::endl;
-                ofs.close();
+                if(settings::getParameter<settings::Boolean>(_parameters,"#logTime").value){
+                    st_clock::time_point end = std::chrono::steady_clock::now();
+                    _eval_times[sim_idx] = std::chrono::duration<double,std::milli>(end-_start_times[sim_idx]);
+                }
             }
         }//for each simulators
-        // });});//tbb::parallel
+        });});//tbb::parallel
     }
     bool update_ea(){
+        st_clock::time_point start_point;
+        if(settings::getParameter<settings::Boolean>(_parameters,"#logTime").value)
+            start_point = st_clock::now();
+
         bool verbose = settings::getParameter<settings::Boolean>(_parameters,"#verbose").value;
 
         {//thread safe access to _evaluated vector
+            bool no_ind_in_eval = true;
+            for(const auto ind: _ind_vec)
+                no_ind_in_eval = (ind == nullptr) && no_ind_in_eval;
+            assert((!_eval_queue.empty() || !_evaluated.empty() || !no_ind_in_eval) && !_ea->is_finish());
             std::lock_guard<std::mutex> lock(_mutex);
             _ea->evaluated() = _evaluated;
             _evaluated.clear();
         }
 
         _ea->update();
-
+        bool log_time = false;
         if(!_ea->evaluated().empty()){
-            auto start = std::chrono::steady_clock::now();
             save_logs();
-            auto end = std::chrono::steady_clock::now();
-            auto elapsed = std::chrono::duration<double,std::milli>(end-start);
-            std::cout << "Logging  time " << elapsed.count() << " ms" << std::endl;
-            std::ofstream ofs("/home/leni/logging_time.csv",std::ios::out | std::ios::app);
-            if(!ofs)
-                std::cerr << "Unable to open logging_time.csv" << std::endl;
-            ofs << elapsed.count() << std::endl;
-            ofs.close();
+            log_time = true;
         }
+
+
         _ea->evaluated().clear();
         _ea->next_population_generation();
+
+        if(settings::getParameter<settings::Boolean>(_parameters,"#logTime").value){
+            st_clock::time_point end_point = st_clock::now();
+            _ea_update_time = std::chrono::duration<double,std::milli>(end_point - start_point);
+            if(log_time)
+                _log_time();
+        }
+
+
         if(_ea->is_finish()){
             if(verbose)
             {
@@ -262,13 +260,9 @@ private:
     std::vector<IndPtr> _eval_queue;
 
     std::vector<st_clock::time_point> _start_times;
-    std::vector<double> sim_times;
-    hr_clock::time_point _reference_time;
-    hr_clock::time_point _start_eval_time;
-    hr_clock::time_point _end_eval_time;
+    std::vector<std::chrono::duration<double,std::milli>> _eval_times;
+    std::chrono::duration<double,std::milli> _ea_update_time;
 
-    hr_clock::time_point _start_overhead_time;
-    hr_clock::time_point _end_overhead_time;
 
     std::mutex _mutex;
 
@@ -278,6 +272,20 @@ private:
     tbb::task_arena arena;
     std::thread _simulators_thread;
     std::thread _ea_update_thread;
+
+    void _log_time(){
+        std::ofstream ofs(logging::log_folder + std::string("/times.csv"),std::ios::out | std::ios::ate | std::ios::app);
+        if(!ofs){
+            std::cerr << "unable to open : " << logging::log_folder + std::string("/times.csv") << std::endl;
+            return;
+        }
+
+        for(size_t sim_idx = 0; sim_idx < _eval_times.size(); sim_idx++)
+            ofs << sim_idx << "," << _eval_times[sim_idx].count() << ";";
+
+        ofs << "ea_update," << _ea_update_time.count() << std::endl;
+        ofs.close();
+    }
 };
 
 }//apear
